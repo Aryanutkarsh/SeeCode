@@ -1,7 +1,7 @@
 // Settings: built-in defaults ← global (~/.seecode) ← project (.seecode/).
 // A project's first run is detected by the absence of .seecode/config.json;
 // the skill then asks the user once and calls init().
-import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { statSync, existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 
@@ -117,10 +117,19 @@ export function listProfiles() {
   }
 }
 
+// Outside a repo, projectRoot can find the global config in the home directory.
+// Never replace that file with a pointer to itself, including through symlinks.
+function usesGlobalFile(p) {
+  if (resolve(p.project) === resolve(p.global)) return true;
+  const project = statSync(p.project, { throwIfNoEntry: false });
+  const global = statSync(p.global, { throwIfNoEntry: false });
+  return !!project && !!global && project.dev === global.dev && project.ino === global.ino;
+}
+
 export function status(cwd) {
   const p = paths(cwd);
   const g = readJson(p.global);
-  const proj = readJson(p.project);
+  const proj = g && usesGlobalFile(p) ? { inherit: 'global' } : readJson(p.project);
   let state = 'first-run';
   if (proj) state = proj.inherit === 'global' ? 'inherits-global' : 'project';
   const settings = { ...DEFAULTS, ...(g || {}), ...(proj && proj.inherit !== 'global' ? proj : {}) };
@@ -133,6 +142,7 @@ export function status(cwd) {
 export function init(cwd, use) {
   const p = paths(cwd);
   if (!readJson(p.global)) writeJson(p.global, { ...DEFAULTS });
+  if (usesGlobalFile(p)) return status(cwd);
   if (use === 'global') writeJson(p.project, { inherit: 'global' });
   else writeJson(p.project, { ...DEFAULTS, ...(readJson(p.global) || {}) });
   return status(cwd);

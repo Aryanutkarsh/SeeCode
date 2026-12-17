@@ -1,6 +1,6 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -35,4 +35,26 @@ test('list values and unknown keys', () => {
   config.init(proj, 'project');
   assert.deepEqual(config.set(proj, 'exportFormats', 'html,gif').settings.exportFormats, ['html', 'gif']);
   assert.throws(() => config.set(proj, 'colour', 'red'), /unknown setting/);
+});
+
+test('initializing below the global config preserves user settings', () => {
+  process.env.SEECODE_HOME = join(home, '.seecode');
+  const docs = join(home, 'docs');
+  mkdirSync(docs);
+  config.set(docs, 'watermark', 'false', { global: true });
+  const file = join(home, '.seecode/config.json');
+  const saved = readFileSync(file, 'utf8');
+
+  for (const [cwd, mode] of [[docs, 'global'], [home, 'global'], [docs, 'project']]) {
+    const result = config.init(cwd, mode);
+    assert.equal(result.settings.watermark, false);
+    assert.equal(result.state, 'inherits-global');
+    assert.equal(readFileSync(file, 'utf8'), saved);
+  }
+});
+
+test('a project symlink to the global directory cannot reset it on init', () => {
+  config.set(proj, 'fps', '24', { global: true });
+  symlinkSync(home, join(proj, '.seecode'), 'junction');
+  assert.equal(config.init(proj, 'global').settings.fps, 24);
 });
