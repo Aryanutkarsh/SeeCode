@@ -269,13 +269,15 @@ function importData(path, format, source, stem, out, flags) {
 function finish(specIn, out, format, notes, flags) {
   const spec = JSON.parse(JSON.stringify(specIn)); // drop undefined fields
   const n = spec.nodes?.length ?? spec.participants?.length ?? spec.tasks?.length ?? spec.events?.length ?? undefined;
-  if (n > 24) notes.push(`${n} elements: pick a detail level — balanced (≤12) or simplified (≤7) — and merge before sharing`);
-  else if (n > 12) notes.push(`${n} elements: consider "balanced" detail (≤12) by merging nodes that travel together`);
-  if (spec.nodes && spec.nodes.some((x) => x.row === undefined)) notes.push('no source positions: nodes are auto-placed; patch row/col to refine layout');
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${compactJson(spec)}\n`);
   // dry-run render to surface problems right away
   const r = renderSpec(spec, { specPath: out });
+  const packed = (r.problems || r.result?.problems || []).some((p) => p.code === 'I_DOMAINS');
+  if (packed) notes.push(`${n} elements in ONE diagram, packed as domain blocks: if the user wants all of it, keep it that way (do not split into files); give each node a "group" to name its domain, and never patch row/col (that turns the domain layout off)`);
+  else if (n > 24) notes.push(`${n} elements: if the user wants all of it, keep one diagram (budget:"off"); for an explainer pick a detail level — balanced (≤12) or simplified (≤7) — and merge`);
+  else if (n > 12) notes.push(`${n} elements: consider "balanced" detail (≤12) by merging nodes that travel together, unless the user wants all of it`);
+  if (!packed && spec.nodes && spec.nodes.some((x) => x.row === undefined)) notes.push('no source positions: nodes are auto-placed; patch row/col to refine layout');
   const problems = (r.problems || r.result?.problems || []).filter((p) => !p.code.startsWith('I_')).slice(0, 4).map((p) => `${p.code} ${p.at || ''}: ${p.msg}`);
   const ids = spec.nodes ? Object.fromEntries(spec.nodes.slice(0, 40).map((x) => [x.id, x.label || x.shape])) : spec.participants ? Object.fromEntries(spec.participants.map((p) => [p.id, p.label])) : undefined;
   return {
@@ -288,7 +290,7 @@ function finish(specIn, out, format, notes, flags) {
     ...(ids ? { ids } : {}),
     ...(notes.length ? { notes } : {}),
     ...(problems.length ? { problems } : {}),
-    next: `SC render ${out}${spec.nodes ? ' — then improve layout with --patch row/col' : ''}`,
+    next: `SC render ${out}${packed ? ' — then name the domains: --patch with a "group" per node and a "groups" list' : spec.nodes ? ' — then improve layout with --patch row/col' : ''}`,
     ...(flags.print ? { spec } : {}),
   };
 }

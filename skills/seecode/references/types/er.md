@@ -10,6 +10,8 @@ Entities and how they relate (a conceptual or logical model). Use `db-schema` in
 
 **Placement:** the central entity goes in the middle column, with its parents to the left and children to the right or below. Keep it to at most 8 fields per entity, showing only the fields that matter.
 
+**Whole model:** one diagram, however many entities. Leave out `row`/`col`, set `"budget":"off"` and give each entity a `group` (its domain). The renderer packs each domain as a block, as for `db-schema`.
+
 **Example**
 ```json
 {"type":"er","title":"Shop","nodes":[

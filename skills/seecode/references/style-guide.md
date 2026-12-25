@@ -11,7 +11,7 @@ The renderer enforces most of these rules. These are the ones you control throug
   - Don't put sentences inside boxes; use `caption` for prose.
 - **Density:**
   - Aim for about 7 elements.
-  - Past 9 nodes or 12 edges, split the diagram into an overview plus details.
+  - Past 9 nodes or 12 edges, an explainer splits into an overview plus details. A request for all of something (a whole database or system) stays ONE diagram: `budget:"off"`, a `group` per node, no `row`/`col`.
   - Charts allow more, but have one point to make.
 - **Skins** (set in the spec or in settings):
   - `light` (default): warm paper with an ink and cobalt accent.

@@ -11,6 +11,13 @@
         "TB"
       ]
     },
+    "layout": {
+      "enum": [
+        "auto",
+        "layered",
+        "domains"
+      ]
+    },
     "nodes": {
       "type": "array",
       "minItems": 1,

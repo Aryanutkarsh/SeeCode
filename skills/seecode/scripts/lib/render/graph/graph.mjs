@@ -9,6 +9,7 @@ import { drawEdge, placeLabel, labelBox } from '../shared/edges.mjs';
 import { legend, legendOptions } from '../shared/legend.mjs';
 import { routeEdges } from './route.mjs';
 import { checkRoutes } from './verify.mjs';
+import { shouldPack, packLayout, packGeometry } from './pack.mjs';
 import { compressSteps } from '../../motion.mjs';
 
 export const family = 'graph';
@@ -16,6 +17,7 @@ export const family = 'graph';
 const BUDGET = { strict: [7, 9], balanced: [9, 12], wide: [16, 20], faithful: [24, 36], off: [1e9, 1e9] };
 const TYPE_BUDGET = { medallion: 'wide', 'dp-integration': 'wide', er: 'wide', 'db-schema': 'wide', 'it-state': 'wide', swimlane: 'wide' };
 const GROUP_PAD = 16;
+const SOFT_ROUTE = new Set(['W_ROUTE_STACKED', 'W_ROUTE_PORTS', 'W_ROUTE_BORDER', 'W_ROUTE_CORNER']);
 const GROUP_TOP = 22;
 const DEFAULT_SHAPE = { er: 'entity', 'db-schema': 'entity', 'uml-class': 'class', state: 'state' };
 const NO_LEGEND = new Set(['er', 'db-schema', 'uml-class', 'state', 'flowchart']);
@@ -106,9 +108,22 @@ function ranks(nodes, edges) {
   return { rank, back };
 }
 
-function autoPlace(nodes, edges, dir, info) {
+function tallestRank(nodes, edges) {
+  const count = new Map();
+  for (const r of ranks(nodes, edges).rank.values()) count.set(r, (count.get(r) || 0) + 1);
+  return Math.max(0, ...count.values());
+}
+
+// Returns the domain layout when the large-graph layout ran, else null.
+function autoPlace(spec, nodes, edges, dir, info) {
   const missing = nodes.filter((n) => n.row === undefined || n.col === undefined);
-  if (!missing.length) return;
+  if (!missing.length && spec.layout !== 'domains') return null;
+  if (shouldPack(spec, nodes, () => tallestRank(nodes, edges))) {
+    const layout = packLayout(spec, nodes, edges, dir);
+    const named = nodes.every((n) => n.group) || (spec.groups || []).some((g) => (g.nodes || []).length);
+    info.push({ code: 'I_DOMAINS', msg: `laid out ${nodes.length} nodes as ${layout.blocks.length} domain block(s) in one diagram`, fix: named ? 'move a node to another group to change its block' : 'give each node a "group" (its domain) so the blocks get names' });
+    return layout;
+  }
   const { rank } = ranks(nodes, edges);
   const main = dir === 'TB' ? 'row' : 'col';
   const cross = dir === 'TB' ? 'col' : 'row';
@@ -132,57 +147,13 @@ function autoPlace(nodes, edges, dir, info) {
     taken.add(`${n.row},${n.col}`);
   }
   info.push({ code: 'I_AUTOPLACED', msg: `auto-placed ${missing.length} node(s)`, fix: 'add row/col to control layout' });
+  return null;
 }
 
-export function render(input) {
-  const spec = input.stages ? fromStages(input) : input;
-  const problems = [];
-  const info = [];
-  const dir = spec.dir || (spec.type === 'flowchart' || spec.variant === 'vertical' ? 'TB' : 'LR');
-  const laneIdx = new Map((spec.lanes || []).map((l, i) => [typeof l === 'string' ? l : l.id, i]));
-  const nodes = spec.nodes.map((n) => {
-    const o = { ...n, kind: normalizeKind(n), shape: n.shape || DEFAULT_SHAPE[spec.type] || 'box' };
-    if (o.lane !== undefined && o.row === undefined) o.row = laneIdx.get(o.lane) ?? 0;
-    return o;
-  });
-  nodes.forEach((n, i) => {
-    if (n.label === undefined) {
-      if (n.shape === 'start' || n.shape === 'end') n.label = n.shape === 'start' ? 'Start' : 'End';
-      else problems.push({ code: 'E_SPEC', at: `nodes[${i}].label`, msg: 'is required', fix: 'add a label (only start/end shapes may omit it)' });
-    }
-    if (n.lane !== undefined && !laneIdx.has(n.lane)) problems.push({ code: 'E_LANE', at: `nodes[${i}]`, msg: `unknown lane "${n.lane}"`, fix: `use one of: ${[...laneIdx.keys()].join(', ')}` });
-  });
-  const ids = new Set();
-  nodes.forEach((n, i) => {
-    if (ids.has(n.id)) problems.push({ code: 'E_DUP_ID', at: `nodes[${i}]`, msg: `duplicate id "${n.id}"`, fix: 'ids must be unique' });
-    ids.add(n.id);
-  });
-  const allEdges = normEdges(spec, ids, problems).filter((e) => ids.has(e.from) && ids.has(e.to));
-  const selfEdges = allEdges.filter((e) => e.self);
-  const edges = allEdges.filter((e) => !e.self);
-  if (problems.some((p) => p.code.startsWith('E_'))) return { problems };
-
-  autoPlace(nodes, edges, dir, info);
-  const cells = new Map();
-  for (const n of nodes) {
-    const key = `${n.row},${n.col}`;
-    if (cells.has(key)) problems.push({ code: 'E_CELL_TAKEN', at: `nodes.${n.id}`, msg: `row ${n.row} col ${n.col} already holds "${cells.get(key)}"`, fix: 'give each node its own row/col' });
-    cells.set(key, n.id);
-  }
-  if (problems.length) return { problems };
-
-  // focal budget
-  const focal = nodes.filter((n) => n.kind === 'focal');
-  if (focal.length > 2) problems.push({ code: 'W_FOCAL', at: 'nodes', msg: `${focal.length} focal nodes`, fix: 'keep the accent on 1–2 nodes; demote the rest to backend' });
-  const budget = spec.budget || TYPE_BUDGET[spec.type] || 'balanced';
-  const [maxN, maxE] = BUDGET[budget];
-  if (nodes.length > maxN || edges.length > maxE) {
-    problems.push({ code: 'W_BUDGET', at: '(root)', msg: `${nodes.length} nodes / ${edges.length} edges over the ${budget} budget (${maxN}/${maxE})`, fix: 'merge nodes that travel together, split into overview + detail, or set budget:"faithful"' });
-  }
-
-  nodes.forEach((n) => sizeNode(n));
-
-  // Grid geometry (compressed indices).
+// Grid geometry for nodes placed on row/col: compressed indices, column
+// widths, row heights and gaps (widened where an edge label must fit). Sets
+// n.x/n.y with the first cell at 0,0 and returns the routing channels.
+function gridGeometry(nodes, edges, dir, extra) {
   const colIdx = [...new Set(nodes.map((n) => n.col))].sort((a, b) => a - b);
   const rowIdx = [...new Set(nodes.map((n) => n.row))].sort((a, b) => a - b);
   const ci = new Map(colIdx.map((c, i) => [c, i]));
@@ -191,8 +162,6 @@ export function render(input) {
   const colW = colIdx.map((_, i) => Math.max(...nodes.filter((n) => n.c === i).map((n) => n.w)));
   const rowH = rowIdx.map((_, i) => Math.max(...nodes.filter((n) => n.r === i).map((n) => n.h)));
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const grouped = (spec.groups && spec.groups.length) || nodes.some((n) => n.group);
-  const extra = grouped ? GROUP_PAD * 2 : 0;
   const gapX = colIdx.slice(1).map(() => (dir === 'TB' ? 64 : 72) + extra);
   const gapY = rowIdx.slice(1).map(() => (dir === 'TB' ? 64 : 52) + extra);
   for (const e of edges) {
@@ -224,6 +193,64 @@ export function render(input) {
     xs: [-28 - extra / 2, ...gapX.map((g, i) => colX[i] + colW[i] + g / 2), lastX + 28 + extra / 2],
     ys: [-28 - extra / 2, ...gapY.map((g, i) => rowY[i] + rowH[i] + g / 2), lastY + 28 + extra / 2],
   };
+  return { gapY, rowY, rowH, lastX, lastY, channels };
+}
+
+export function render(input) {
+  const spec = input.stages ? fromStages(input) : input;
+  const problems = [];
+  const info = [];
+  const dir = spec.dir || (spec.type === 'flowchart' || spec.variant === 'vertical' ? 'TB' : 'LR');
+  const laneIdx = new Map((spec.lanes || []).map((l, i) => [typeof l === 'string' ? l : l.id, i]));
+  const nodes = spec.nodes.map((n) => {
+    const o = { ...n, kind: normalizeKind(n), shape: n.shape || DEFAULT_SHAPE[spec.type] || 'box' };
+    if (o.lane !== undefined && o.row === undefined) o.row = laneIdx.get(o.lane) ?? 0;
+    return o;
+  });
+  nodes.forEach((n, i) => {
+    if (n.label === undefined) {
+      if (n.shape === 'start' || n.shape === 'end') n.label = n.shape === 'start' ? 'Start' : 'End';
+      else problems.push({ code: 'E_SPEC', at: `nodes[${i}].label`, msg: 'is required', fix: 'add a label (only start/end shapes may omit it)' });
+    }
+    if (n.lane !== undefined && !laneIdx.has(n.lane)) problems.push({ code: 'E_LANE', at: `nodes[${i}]`, msg: `unknown lane "${n.lane}"`, fix: `use one of: ${[...laneIdx.keys()].join(', ')}` });
+  });
+  const ids = new Set();
+  nodes.forEach((n, i) => {
+    if (ids.has(n.id)) problems.push({ code: 'E_DUP_ID', at: `nodes[${i}]`, msg: `duplicate id "${n.id}"`, fix: 'ids must be unique' });
+    ids.add(n.id);
+  });
+  const allEdges = normEdges(spec, ids, problems).filter((e) => ids.has(e.from) && ids.has(e.to));
+  const selfEdges = allEdges.filter((e) => e.self);
+  const edges = allEdges.filter((e) => !e.self);
+  if (problems.some((p) => p.code.startsWith('E_'))) return { problems };
+
+  const packed = autoPlace(spec, nodes, edges, dir, info);
+  const cells = new Map();
+  for (const n of nodes) {
+    const key = `${n.row},${n.col}`;
+    if (cells.has(key)) problems.push({ code: 'E_CELL_TAKEN', at: `nodes.${n.id}`, msg: `row ${n.row} col ${n.col} already holds "${cells.get(key)}"`, fix: 'give each node its own row/col' });
+    cells.set(key, n.id);
+  }
+  if (problems.length) return { problems };
+
+  // focal budget
+  const focal = nodes.filter((n) => n.kind === 'focal');
+  if (focal.length > 2) problems.push({ code: 'W_FOCAL', at: 'nodes', msg: `${focal.length} focal nodes`, fix: 'keep the accent on 1–2 nodes; demote the rest to backend' });
+  const budget = spec.budget || TYPE_BUDGET[spec.type] || 'balanced';
+  const [maxN, maxE] = BUDGET[budget];
+  if (nodes.length > maxN || edges.length > maxE) {
+    problems.push({ code: 'W_BUDGET', at: '(root)', msg: `${nodes.length} nodes / ${edges.length} edges over the ${budget} budget (${maxN}/${maxE})`, fix: 'if the user wants all of it (a whole database or system), keep ONE diagram: set budget:"off", drop row/col and give each node a "group" (its domain) so the renderer packs the domains; otherwise merge nodes that travel together' });
+  }
+
+  nodes.forEach((n) => sizeNode(n));
+
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const grouped = (spec.groups && spec.groups.length) || nodes.some((n) => n.group);
+  const extra = grouped ? GROUP_PAD * 2 : 0;
+  const geometry = (list, links) => gridGeometry(list, links, dir, extra);
+  const { gapY = [], rowY = [], rowH = [], lastX, lastY, channels } = packed
+    ? packGeometry(packed, byId, edges, { grouped, geometry })
+    : geometry(nodes, edges);
 
   for (const e of edges) {
     for (const [end, fk, yk] of [['from', 'fieldS', 'fieldYS'], ['to', 'fieldT', 'fieldYT']]) {
@@ -233,8 +260,15 @@ export function render(input) {
       else e[yk] = y;
     }
   }
-  problems.push(...routeEdges(nodes, edges, { dir, channels }));
-  problems.push(...checkRoutes(nodes, edges));
+  const routed = [...routeEdges(nodes, edges, { dir, channels }), ...checkRoutes(nodes, edges)];
+  if (packed) {
+    // In a packed layout of this size a few lines touch or share a stretch.
+    // Report them once, as info: their usual fix (move a node a row/col)
+    // would turn the domain layout off and stack everything in one column.
+    const soft = routed.filter((p) => SOFT_ROUTE.has(p.code));
+    problems.push(...routed.filter((p) => !SOFT_ROUTE.has(p.code)));
+    if (soft.length) info.push({ code: 'I_ROUTE_DENSE', msg: `${soft.length} small line overlap(s), expected at this size`, fix: 'fine to ship; to tidy a region, move nodes between groups (never add row/col: that turns the domain layout off)' });
+  } else problems.push(...routed);
   // self loops (state machines): a small loop off the top-right corner
   for (const e of selfEdges) {
     const n = byId.get(e.from);

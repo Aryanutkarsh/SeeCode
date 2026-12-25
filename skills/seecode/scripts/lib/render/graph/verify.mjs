@@ -93,14 +93,18 @@ export function checkRoutes(nodes, edges) {
   // 3. ports on one side of a node keep apart (decision/start/end shapes use
   // one center port by design)
   const byId = new Map(nodes.map((n) => [n.id, n]));
+  // Connectors tied to one field row (every FK that references users.id) meet
+  // at that row by design: they count as one port, not a crowd.
   const ports = new Map();
   for (const e of routed) {
-    for (const [id, side, p] of [[e.from, e.sS, e.route[0]], [e.to, e.sT, e.route[e.route.length - 1]]]) {
+    for (const [id, side, p, field] of [[e.from, e.sS, e.route[0], e.fieldS], [e.to, e.sT, e.route[e.route.length - 1], e.fieldT]]) {
       const n = byId.get(id);
       if (!n || !side || POINT.has(n.shape)) continue;
       const key = `${id}:${side}`;
       if (!ports.has(key)) ports.set(key, []);
-      ports.get(key).push({ e, v: side === 'L' || side === 'R' ? p.y : p.x });
+      const list = ports.get(key);
+      if (field && list.some((x) => x.field === field)) continue;
+      list.push({ e, field, v: side === 'L' || side === 'R' ? p.y : p.x });
     }
   }
   for (const [key, list] of ports) {

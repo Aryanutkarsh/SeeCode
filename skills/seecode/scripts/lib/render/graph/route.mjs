@@ -34,17 +34,19 @@ function segHitsBox(a, b, r) {
   return a.y > r.y && a.y < r.y + r.h && x1 > r.x && x0 < r.x + r.w;
 }
 
+// Round to 0.5px, drop repeated points and collinear middles. Repeats until
+// stable: folding a spike (left then back right on one line) can leave a
+// duplicate whose removal makes an earlier triple collinear, and a leftover
+// middle point would later be nudged sideways into a diagonal.
 function simplify(pts) {
-  const out = [];
-  for (const p of pts) {
-    const q = { x: Math.round(p.x * 2) / 2, y: Math.round(p.y * 2) / 2 };
-    const last = out[out.length - 1];
-    if (last && last.x === q.x && last.y === q.y) continue;
-    out.push(q);
-  }
-  for (let i = out.length - 2; i > 0; i--) {
-    const a = out[i - 1], b = out[i], c = out[i + 1];
-    if ((a.x === b.x && b.x === c.x) || (a.y === b.y && b.y === c.y)) out.splice(i, 1);
+  let out = pts.map((p) => ({ x: Math.round(p.x * 2) / 2, y: Math.round(p.y * 2) / 2 }));
+  for (let len = -1; len !== out.length;) {
+    len = out.length;
+    out = out.filter((q, i) => !i || q.x !== out[i - 1].x || q.y !== out[i - 1].y);
+    for (let i = out.length - 2; i > 0; i--) {
+      const a = out[i - 1], b = out[i], c = out[i + 1];
+      if ((a.x === b.x && b.x === c.x) || (a.y === b.y && b.y === c.y)) out.splice(i, 1);
+    }
   }
   return out;
 }
@@ -151,6 +153,92 @@ function bestRoute(S, T, pS, sS, pT, sT, ctx) {
   return best;
 }
 
+// Fallback for links the candidate shapes above cannot make, which happens
+// between far-apart nodes in big diagrams: the cheapest path along the
+// routing channels (every gap between rows/cols and the margin around the
+// diagram), by Dijkstra over channel crossings. A bend costs 36px, the same
+// as in bestRoute; boxes block; no U-turns on the spot.
+const MOVES = [{ x: -1, y: 0 }, { x: 1, y: 0 }, { x: 0, y: -1 }, { x: 0, y: 1 }];
+const MOVE_OF = { L: 0, R: 1, T: 2, B: 3 };
+function gridRoute(S, T, pS, sS, pT, sT, ctx) {
+  const dS = DIRS[sS], dT = DIRS[sT];
+  const a = { x: pS.x + dS.x * STUB, y: pS.y + dS.y * STUB };
+  const b = { x: pT.x + dT.x * STUB, y: pT.y + dT.y * STUB };
+  const xs = [...new Set([...ctx.channels.xs, a.x, b.x])].sort((p, q) => p - q);
+  const ys = [...new Set([...ctx.channels.ys, a.y, b.y])].sort((p, q) => p - q);
+  const pad = ctx.boxes.map((r) => ({ x: r.x - PAD, y: r.y - PAD, w: r.w + 2 * PAD, h: r.h + 2 * PAD }));
+  const W = xs.length, H = ys.length;
+  const at = (i, j) => ({ x: xs[i], y: ys[j] });
+  const clearCache = new Map();
+  const clear = (i, j, m) => {
+    const key = `${i},${j},${m}`;
+    if (!clearCache.has(key)) {
+      const p = at(i, j), q = at(i + MOVES[m].x, j + MOVES[m].y);
+      clearCache.set(key, !pad.some((r) => segHitsBox(p, q, r)));
+    }
+    return clearCache.get(key);
+  };
+  const start = [xs.indexOf(a.x), ys.indexOf(a.y)], goal = [xs.indexOf(b.x), ys.indexOf(b.y)];
+  const into = MOVE_OF[{ L: 'R', R: 'L', T: 'B', B: 'T' }[sT]]; // the last run enters T against its side
+  const dist = new Map(), prev = new Map();
+  const key = (i, j, m) => (j * W + i) * 4 + m;
+  const heap = [];
+  const push = (d, k) => {
+    heap.push([d, k]);
+    for (let c = heap.length - 1; c > 0;) {
+      const p = (c - 1) >> 1;
+      if (heap[p][0] <= heap[c][0]) break;
+      [heap[p], heap[c]] = [heap[c], heap[p]];
+      c = p;
+    }
+  };
+  const pop = () => {
+    const top = heap[0], last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      for (let c = 0; ;) {
+        const l = 2 * c + 1, r = l + 1;
+        let m = c;
+        if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+        if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+        if (m === c) break;
+        [heap[m], heap[c]] = [heap[c], heap[m]];
+        c = m;
+      }
+    }
+    return top;
+  };
+  const k0 = key(start[0], start[1], MOVE_OF[sS]);
+  dist.set(k0, 0);
+  push(0, k0);
+  let end = null;
+  while (heap.length) {
+    const [d, k] = pop();
+    if (d > dist.get(k)) continue;
+    const m0 = k % 4, cell = (k - m0) / 4, i = cell % W, j = (cell - i) / W;
+    if (i === goal[0] && j === goal[1] && (m0 ^ 1) !== into) { end = k; break; }
+    for (let m = 0; m < 4; m++) {
+      if ((m ^ 1) === m0) continue; // no U-turn
+      const ni = i + MOVES[m].x, nj = j + MOVES[m].y;
+      if (ni < 0 || nj < 0 || ni >= W || nj >= H || !clear(i, j, m)) continue;
+      const p = at(i, j), q = at(ni, nj);
+      let nd = d + Math.abs(q.x - p.x) + Math.abs(q.y - p.y) + (m !== m0 ? 36 : 0);
+      if (ni === goal[0] && nj === goal[1] && m !== into) nd += 36;
+      const nk = key(ni, nj, m);
+      if (nd < (dist.get(nk) ?? Infinity)) { dist.set(nk, nd); prev.set(nk, k); push(nd, nk); }
+    }
+  }
+  if (end === null) return null;
+  const path = [];
+  for (let k = end; k !== undefined; k = prev.get(k)) {
+    const cell = (k - (k % 4)) / 4;
+    path.unshift(at(cell % W, (cell - (cell % W)) / W));
+  }
+  const pts = simplify([pS, ...path, pT]);
+  if (!isOrthogonal(pts) || backtracks(pts)) return null;
+  return { pts, score: length(pts) + 36 * (pts.length - 2) + 60 * crossings(pts, ctx.routes) };
+}
+
 const AXIS_SIDES = { LR: ['L', 'R'], TB: ['T', 'B'] };
 
 export function routeEdges(nodes, edges, { dir = 'LR', channels }) {
@@ -171,6 +259,13 @@ export function routeEdges(nodes, edges, { dir = 'LR', channels }) {
         if (!r) continue;
         const pen = (primary.includes(sS) ? 0 : 14) + (primary.includes(sT) ? 0 : 14);
         if (!best || r.score + pen < best.score) best = { ...r, score: r.score + pen, sS, sT };
+      }
+    }
+    // no simple shape fits: walk the channels instead
+    for (const sS of best ? [] : e.fieldYS != null ? ['L', 'R'] : allowedSides(S)) {
+      for (const sT of e.fieldYT != null ? ['L', 'R'] : allowedSides(T)) {
+        const r = gridRoute(S, T, endPoint(S, sS, e.fieldYS), sS, endPoint(T, sT, e.fieldYT), sT, ctx);
+        if (r && (!best || r.score < best.score)) best = { ...r, sS, sT };
       }
     }
     if (!best) {
@@ -264,6 +359,7 @@ export function routeEdges(nodes, edges, { dir = 'LR', channels }) {
     const pS = portAt(S, e.sS, e.tS), pT = portAt(T, e.sT, e.tT);
     let r = bestRoute(S, T, pS, e.sS, pT, e.sT, ctx);
     if (!r) r = bestRoute(S, T, endPoint(S, e.sS, e.fieldYS), e.sS, endPoint(T, e.sT, e.fieldYT), e.sT, ctx);
+    if (!r) r = gridRoute(S, T, pS, e.sS, pT, e.sT, ctx);
     if (!r) {
       problems.push({ code: 'E_ROUTE', at: `edges.${e.id}`, msg: `no clear path ${e.from}→${e.to}`, fix: 'move one endpoint to a free row/col' });
       continue;

@@ -17,7 +17,7 @@ The default formats come from `settings.exportFormats`. Outputs are written next
 - the smallest text should be at least 16 device px (never below 2×); small diagrams get 3× so they stay sharp when shown large;
 - each format has a budget: PNG/JPEG/WebP up to 8,000 px wide (40 MP), GIF up to 2,000 px wide (2.4 MP, so files stay small), MP4/WebM up to 3840×2160 with even dimensions;
 - large GIFs drop to 12 or 10 fps instead of growing;
-- if the content is too big for a format to keep text readable (smallest text under 9 px), the result carries a warning: deliver SVG or PNG instead, or split the diagram.
+- if the content is too big for a format to keep text readable (smallest text under 9 px), the result carries a warning: deliver the HTML (it zooms), SVG or PNG instead. Split the diagram only if the user wants separate pages.
 
 Each file in the JSON result reports `width`, `height` and `scale`. The HTML's own Export menu uses the same rule (`SeeCode.exportPlan(format)`).
 

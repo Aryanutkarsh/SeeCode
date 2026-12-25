@@ -8,7 +8,8 @@ Physical tables, with typed columns and foreign-key lines between them.
 
 **Placement**
 - A referencing table sits beside the table it references, not stacked above it, so the lines run horizontally.
-- Keep it to at most 8 tables per diagram; split by domain.
+- Up to about 12 tables: place them by hand with `row`/`col`.
+- **Whole database** (any size): ONE diagram, never several files. Set `"budget":"off"`, leave out `row`/`col`, give each table a `group` (its domain, e.g. `"billing"`) and list the domains in `groups` with labels. The renderer lays out each domain as a block and packs the blocks into one landscape canvas, and the viewer adds search, zoom and a minimap. Without groups it finds the domains itself. Don't add `row`/`col` later: that turns the domain layout off.
 
 **Example**
 ```json
