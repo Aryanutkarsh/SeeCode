@@ -121,8 +121,8 @@ export function listProfiles() {
 // Never replace that file with a pointer to itself, including through symlinks.
 function usesGlobalFile(p) {
   if (resolve(p.project) === resolve(p.global)) return true;
-  const project = statSync(p.project, { throwIfNoEntry: false });
-  const global = statSync(p.global, { throwIfNoEntry: false });
+  const project = statSync(p.project, { throwIfNoEntry: false, bigint: true });
+  const global = statSync(p.global, { throwIfNoEntry: false, bigint: true });
   return !!project && !!global && project.dev === global.dev && project.ino === global.ino;
 }
 
