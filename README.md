@@ -265,7 +265,7 @@ Turn docs/architecture.mmd into a SeeCode diagram for my deck, simplified for ex
 | draw.io · Excalidraw | `.drawio` (also `.drawio.png`/`.svg`) · `.excalidraw` |
 | Structurizr · BPMN | `.dsl` · `.bpmn` |
 | SQL · Prisma · DBML | `.sql` · `.prisma` · `.dbml` |
-| OpenAPI · data | `.yaml`/`.json` · `.csv` `.tsv` `.json` |
+| OpenAPI · Docker Compose · data | `.yaml`/`.json` · `compose.yaml` `docker-compose.yml` · `.csv` `.tsv` `.json` |
 
 **One file, many diagrams?** A design doc with several Mermaid blocks, a draw.io file with several pages or a board with frames comes out as a folder, one diagram per file, numbered in order and named after its heading or page, plus an `index.html` to browse them:
 

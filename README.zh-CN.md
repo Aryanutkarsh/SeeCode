@@ -266,7 +266,7 @@ SeeCode 会读取页面和它的样式表（或者你仓库里的 CSS、Tailwind
 | draw.io · Excalidraw | `.drawio`（也支持 `.drawio.png`/`.svg`）· `.excalidraw` |
 | Structurizr · BPMN | `.dsl` · `.bpmn` |
 | SQL · Prisma · DBML | `.sql` · `.prisma` · `.dbml` |
-| OpenAPI · 数据 | `.yaml`/`.json` · `.csv` `.tsv` `.json` |
+| OpenAPI · Docker Compose · 数据 | `.yaml`/`.json` · `compose.yaml` `docker-compose.yml` · `.csv` `.tsv` `.json` |
 
 **一个文件里有很多张图？** 比如一份设计文档里有好几个 Mermaid 代码块、一个 draw.io 文件有好几页、一块白板有好几个画框，结果会是一个文件夹：每张图一个文件，按顺序编号，以对应的标题或页名命名，另外还有一个 `index.html` 方便浏览：
 

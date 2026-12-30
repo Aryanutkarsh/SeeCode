@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, mkdtempSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { importFile, detect } from '../skills/seecode/scripts/lib/importers/import.mjs';
 import { renderSpec } from '../skills/seecode/scripts/lib/render.mjs';
 import { parseDrawio, parseExcalidraw, MAX_CELLS } from '../skills/seecode/scripts/lib/importers/canvas.mjs';
+import { parseCompose } from '../skills/seecode/scripts/lib/importers/compose.mjs';
 import { clean } from '../skills/seecode/scripts/lib/importers/common.mjs';
 
 const FIX = fileURLToPath(new URL('./fixtures/', import.meta.url));
@@ -20,7 +21,7 @@ const EXPECT = {
   'comp.puml': ['deployment', 3, 2], 'act.puml': ['flowchart', 6], 'net.d2': ['architecture', 4, 3], 'tables.d2': ['db-schema', 2, 1],
   'board.drawio': ['architecture', 4, 3], 'sketch.excalidraw': ['flowchart', 2, 1], 'model.dsl': ['architecture', 4, 3],
   'refund.bpmn': ['swimlane', 5, 4], 'schema.sql': ['db-schema', 3, 2], 'schema.prisma': ['db-schema', 2, 1], 'schema.dbml': ['db-schema', 2, 1],
-  'api.yaml': ['architecture', 4, 3], 'sales.csv': ['bar'], 'flows.csv': ['sankey'], 'trend.csv': ['line'], 'readme.md': ['flowchart', 3, 2],
+  'api.yaml': ['architecture', 4, 3], 'docker-compose.yml': ['architecture', 5, 5], 'sales.csv': ['bar'], 'flows.csv': ['sankey'], 'trend.csv': ['line'], 'readme.md': ['flowchart', 3, 2],
 };
 
 for (const f of readdirSync(FIX, { withFileTypes: true }).filter((d) => d.isFile()).map((d) => d.name)) {
@@ -47,16 +48,101 @@ test('format detection sniffs content when the extension is generic', () => {
   assert.equal(detect('x.xml', '<mxfile><diagram/></mxfile>'), 'drawio');
 });
 
-test('YAML other than OpenAPI is not mistaken for D2', () => {
-  const compose = 'services:\n  api:\n    depends_on: [redis]\n  redis:\n    image: redis:7\n    command: redis-server --appendonly yes\n';
-  assert.equal(detect('docker-compose.yml', compose), null);
+test('YAML other than OpenAPI and Compose is not mistaken for D2', () => {
+  const k8s = 'spec:\n  containers:\n    - name: redis\n      command: redis-server --appendonly yes\n';
+  assert.equal(detect('deploy.yml', k8s), null);
   assert.equal(detect('ci.yaml', 'jobs:\n  test:\n    steps:\n      - run: npm test -- --coverage\n'), null);
   assert.equal(detect('api.yaml', 'openapi: 3.0.0\npaths: {}\n'), 'openapi');
   assert.equal(detect('x.txt', 'api -> db: reads'), 'd2');
   // no file name (text passed to the API): YAML is told apart by its nesting
-  assert.equal(detect('', compose), null);
+  assert.equal(detect('', k8s), null);
   assert.equal(detect('', 'steps:\n- run: npm test -- --coverage\n'), null);
   for (const f of ['net.d2', 'tables.d2']) assert.equal(detect('', readFileSync(join(FIX, f), 'utf8')), 'd2', f);
+});
+
+test('Compose is detected by file name, or by a service with an image or a build', () => {
+  const compose = 'services:\n  api:\n    build: .\n    depends_on: [redis]\n  redis:\n    image: redis:7\n    command: redis-server --appendonly yes\n';
+  for (const f of ['stack.yml', 'stack.yaml', '']) assert.equal(detect(f, compose), 'compose', f);
+  for (const f of ['compose.yaml', 'compose.prod.yml', 'docker-compose.yml', 'docker-compose.override.yml', 'docker-compose-dev.yaml']) assert.equal(detect(f, 'services:\n  api:\n    ports: ["80:80"]\n'), 'compose', f);
+
+  const symfony = 'parameters:\n    locale: en\nservices:\n    _defaults:\n        autowire: true\n    App\\:\n        resource: "../src/"\n    App\\Service\\Mailer:\n        arguments:\n            image: "--logo"\n';
+  const gitlab = 'image: node:22\nservices:\n  - postgres:16\n  - name: redis:7\n    alias: cache\ntest:\n  image: node:22\n  services:\n    - docker:dind\n  script:\n    - npm test -- --coverage\n';
+  const github = 'jobs:\n  test:\n    services:\n      db:\n        image: postgres:16\n    steps:\n      - run: npm test -- --coverage\n';
+  assert.equal(detect('services.yaml', symfony), null);
+  assert.equal(detect('.gitlab-ci.yml', gitlab), null);
+  assert.equal(detect('ci.yml', github), null);
+  for (const t of [symfony, gitlab, github]) assert.equal(detect('', t), null);
+});
+
+test('compose: services, stores, depends_on and networks', () => {
+  const m = parseCompose(readFileSync(join(FIX, 'docker-compose.yml'), 'utf8'));
+  const by = Object.fromEntries(m.nodes.map((n) => [n.id, n]));
+  assert.equal(m.title, 'shop');
+  assert.deepEqual(m.nodes.map((n) => n.sub), ['nginx:1.27', './api', './worker', 'postgres:16', 'redis:7']);
+  assert.deepEqual(m.nodes.filter((n) => n.kind === 'store').map((n) => n.id), ['db', 'cache']);
+  assert.deepEqual(m.edges.map((e) => `${e.from}>${e.to}`), ['web>api', 'api>db', 'api>cache', 'worker>cache', 'worker>db']);
+  assert.deepEqual(m.groups.map((g) => g.label), ['frontend', 'backend']);
+  assert.equal(by.web.group, 'g_frontend');
+  assert.equal(by.worker.group, 'g_backend');
+  assert.equal(by.api.group, undefined, 'a service on several networks stays outside the groups');
+  assert.ok(m.notes.includes('on several networks, so left outside the groups: api (frontend, backend)'), m.notes.join('\n'));
+  assert.ok(m.notes.includes('services that publish ports: web'), m.notes.join('\n'));
+});
+
+test('compose: environment values, build args and URL credentials never leave the file', () => {
+  const r = importFile(join(FIX, 'docker-compose.yml'), { out: join(out, 'secrets.json') });
+  assert.doesNotMatch(JSON.stringify(r) + readFileSync(r.draft, 'utf8'), /s3cret|NPM_TOKEN|DATABASE_URL|POSTGRES_PASSWORD/);
+  const git = parseCompose('services:\n  a:\n    build: https://bot:s3cret@example.com/acme/app.git\n');
+  assert.equal(git.nodes[0].sub, 'https://example.com/acme/app.git');
+  assert.throws(() => parseCompose('services:\n  a:\n    environment:\n      KEY: "s3cret\n'), (e) => !/s3cret/.test(e.message) && /line 4/.test(e.message));
+});
+
+test('compose: indentation is read from the file', () => {
+  const doc = ['services:', '>web:', '>>image: nginx', '>>depends_on:', '>>>- db', '>db:', '>>image: mysql:8', ''].join('\n');
+  const want = parseCompose(doc.replaceAll('>', '  '));
+  assert.equal(want.edges.length, 1);
+  for (const pad of [' ', '   ', '    ', '        ']) assert.deepEqual(parseCompose(doc.replaceAll('>', pad)), want);
+  assert.deepEqual(parseCompose(doc.replaceAll('>', '  ').replaceAll('\n', '\r\n')), want);
+  assert.throws(() => parseCompose('services:\n    web:\n        image: nginx\n  db:\n    image: mysql\n'), /uneven indentation near line 4/);
+});
+
+test('compose: only databases, caches, queues and object stores are stores', () => {
+  const kind = (image) => parseCompose(`services:\n  x:\n    image: ${image}\n`).nodes[0].kind;
+  for (const i of ['postgres', 'postgres:16-alpine', 'docker.io/bitnami/postgresql:16', 'localhost:5000/mysql', 'redis/redis-stack-server', 'confluentinc/cp-kafka:7.6.0', 'mcr.microsoft.com/mssql/server:2022-latest', 'rabbitmq:3-management', '"mongo:7"', 'redis@sha256:0a1b']) assert.equal(kind(i), 'store', i);
+  for (const i of ['nginx', 'mongo-express', 'provectuslabs/kafka-ui', 'postgres-exporter', 'acme/server', 'redis/app:1']) assert.equal(kind(i), undefined, i);
+});
+
+test('compose: anchors, extends, include and unknown dependencies are noted, not resolved', () => {
+  const m = parseCompose('include: [infra.yml]\nx-app: &app\n  image: acme/app\nservices:\n  api:\n    <<: *app\n    depends_on: [db, queue]\n  job:\n    extends: { file: base.yml, service: job }\n  db: { image: "postgres:16", ports: ["5432:5432"] }\n');
+  assert.deepEqual(m.nodes.map((n) => [n.id, n.sub]), [['api', undefined], ['job', undefined], ['db', 'postgres:16']]);
+  assert.deepEqual(m.edges, [{ from: 'api', to: 'db' }]);
+  const notes = m.notes.join('\n');
+  for (const re of [/ports: db/, /aren't in this file: queue/, /anchors .*: api$/m, /"extends" isn't followed: job/, /"include"/]) assert.match(notes, re);
+});
+
+test('compose: content on the "---" line is read, and only the first document', () => {
+  const ids = (src) => parseCompose(src).nodes.map((n) => n.id);
+  assert.deepEqual(ids('--- {services: {web: {image: nginx}}}\n'), ['web']);
+  assert.deepEqual(ids('%YAML 1.2\n--- # shop\nservices:\n  web:\n    image: nginx\n---\nservices:\n  other:\n    image: nginx\n'), ['web']);
+});
+
+test('compose: hostile input fails or finishes quickly', () => {
+  const start = performance.now();
+  assert.throws(() => parseCompose(`services: ${'['.repeat(1e5)}`), /unclosed/);
+  assert.throws(() => parseCompose(`services: ${'{a: '.repeat(1e5)}${'}'.repeat(1e5)}`), /nested too deeply/);
+  assert.equal(parseCompose(`services:\n  a:\n    image: ${'<'.repeat(1e5)}\n`).nodes.length, 1);
+  assert.ok(performance.now() - start < 3000);
+});
+
+test('compose: odd service names keep their links and still render', () => {
+  const f = join(out, 'compose.yml');
+  writeFileSync(f, 'services:\n  constructor:\n    image: a\n    depends_on: [api.v1, __proto__, 1st]\n  api.v1: { image: b }\n  api_v1: { image: c }\n  __proto__: { image: d }\n  1st:\n');
+  const r = importFile(f, { out: join(out, 'odd.json') });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.count, r.edges, r.problems], [5, 3, undefined]);
+  // a quoted name folded over two lines
+  assert.equal(parseCompose('services:\n  a b: { image: x }\n  c:\n    image: y\n    depends_on: ["a\\\n      \\ b"]\n').edges.length, 1);
+  assert.equal(parseCompose('services: {}\n').error, 'no services in this compose file');
 });
 
 test('labels from imported files are data: tags stripped, length capped', () => {

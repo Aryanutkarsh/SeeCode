@@ -1,5 +1,5 @@
 ---
-description: Redraw a Mermaid, Graphviz, PlantUML, D2, draw.io, Excalidraw, SQL/Prisma/DBML, BPMN, OpenAPI or CSV file as a SeeCode diagram
+description: Redraw a Mermaid, Graphviz, PlantUML, D2, draw.io, Excalidraw, SQL/Prisma/DBML, BPMN, OpenAPI, Docker Compose or CSV file as a SeeCode diagram
 argument-hint: <file> [--block N | --all]
 ---
 Import `$ARGUMENTS` with SeeCode, then render and refine it.

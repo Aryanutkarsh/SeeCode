@@ -34,6 +34,7 @@ Next, render the draft and refine the layout with `--patch` (`row`/`col`; for a 
 | BPMN | swimlane (lanes) or flowchart |
 | SQL DDL / Prisma / DBML | db-schema, with FK lines to exact columns |
 | OpenAPI (yaml/json) | architecture: client → API → one node per tag |
+| Docker Compose | architecture: one node per service (databases, caches and queues as stores), `depends_on` as edges, networks as groups. A service on several networks stays outside the groups, and the notes name them. Ports, volumes and environment are only noted, never their values |
 | CSV/TSV/JSON rows | bar, line, scatter/bubble, heatmap or sankey, chosen from the column shape. The data stays in the file. |
 | Markdown with ` ```mermaid `/`dot`/`plantuml`/`d2` blocks | that block's type (`--block N` picks the block) |
 
