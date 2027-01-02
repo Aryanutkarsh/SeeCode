@@ -171,7 +171,8 @@ function parseUnit(u) {
   if (!model || model.error) return { error: model?.error || 'nothing parsed', fix: model?.fix || 'read the file yourself and write a spec by hand' };
   const notes = [];
   if (model.note) notes.push(model.note);
-  if (model.notes) notes.push(...model.notes);
+  // a sequence's notes are part of the drawing, not messages about the import
+  if (model.notes && model.kind !== 'sequence') notes.push(...model.notes);
   if (model.dropped) notes.push(`${model.dropped} column(s) beyond 12 per table were dropped`);
   if (model.ops) notes.push(`${model.ops} operations grouped by tag`);
   const spec = toSpec(model);

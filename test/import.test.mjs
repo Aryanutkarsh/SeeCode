@@ -145,6 +145,14 @@ test('compose: odd service names keep their links and still render', () => {
   assert.equal(parseCompose('services: {}\n').error, 'no services in this compose file');
 });
 
+test('notes drawn on a sequence diagram are not repeated as import notes', () => {
+  const f = join(out, 'noted.mmd');
+  writeFileSync(f, 'sequenceDiagram\n  A->>B: GET /orders\n  Note over A,B: TLS only\n');
+  const r = importFile(f, { out: join(out, 'noted.json') });
+  assert.equal(r.notes, undefined);
+  assert.equal(JSON.parse(readFileSync(r.draft, 'utf8')).notes[0].text, 'TLS only');
+});
+
 test('labels from imported files are data: tags stripped, length capped', () => {
   const r = importFile(join(FIX, 'board.drawio'), { out: join(out, 'b.json') });
   const spec = JSON.parse(readFileSync(r.draft, 'utf8'));
