@@ -1,0 +1,62 @@
+# 4-space indentation on purpose: the importer works it out from the file
+name: shop
+
+services:
+    web:
+        image: nginx:1.27 # reverse proxy
+        ports: ["80:80", "443:443"]
+        depends_on: [api]
+        networks: [frontend]
+
+    api:
+        build:
+            context: ./api
+            args:
+                NPM_TOKEN: s3cret-build-arg
+        environment:
+            DATABASE_URL: postgres://shop:s3cret-url@db:5432/shop
+            GREETING: "two lines,
+                image: s3cret-image"
+        depends_on:
+            db:
+                condition: service_healthy
+            cache:
+                condition: service_started
+        networks:
+            - frontend
+            - backend
+
+    worker:
+        build: ./worker
+        command: |
+            node worker.js --queue mail
+            image: not-a-key
+        env_file: .env
+        depends_on:
+        - cache
+        - db
+        networks:
+            backend:
+                aliases: [jobs]
+
+    db:
+        image: postgres:16
+        environment:
+            - POSTGRES_PASSWORD=s3cret-password
+        volumes:
+            - db-data:/var/lib/postgresql/data
+        healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U shop"]
+        networks: [backend]
+
+    cache:
+        image: redis:7
+        command: redis-server --appendonly yes
+        networks: [backend]
+
+networks:
+    frontend:
+    backend:
+
+volumes:
+    db-data:

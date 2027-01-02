@@ -12,6 +12,7 @@ import { parseDrawio, parseExcalidraw, extractDrawioXml } from './canvas.mjs';
 import { splitUnits } from './units.mjs';
 import { slugify } from '../page.mjs';
 import { parseStructurizr, parseBpmn, parseSql, parsePrisma, parseDbml, parseOpenApi } from './models.mjs';
+import { isCompose, parseCompose } from './compose.mjs';
 import { readTable } from '../data.mjs';
 import { clean } from './common.mjs';
 import { compactJson, renderSpec } from '../render.mjs';
@@ -19,7 +20,7 @@ import { status as configStatus } from '../config/config.mjs';
 
 // YAML nests a bare `key:` over deeper-indented lines or a list; D2 nests with
 // braces. With no .yml name to go on (text passed to the API), this keeps
-// compose files and CI workflows out of the D2 fallback.
+// k8s manifests and CI workflows out of the D2 fallback.
 const YAML_NESTING = /^([ \t]*)[\w.-]+:[ \t]*(#.*)?\r?\n\1([ \t]+\S|- )/m;
 const MERMAID_HEADS = /^(flowchart|graph|sequenceDiagram|stateDiagram(-v2)?|erDiagram|classDiagram(-v2)?|gantt|pie|mindmap|journey|timeline|quadrantChart|sankey(-beta)?|xychart(-beta)?|gitGraph|block(-beta)?|architecture(-beta)?|C4\w+)\b/m;
 
@@ -43,7 +44,8 @@ export function detect(name, text) {
   if (/<mxfile|<mxGraphModel/.test(t)) return 'drawio';
   if (/"type"\s*:\s*"excalidraw"/.test(t.slice(0, 400))) return 'excalidraw';
   if (/^(openapi|swagger)\s*:|"(openapi|swagger)"\s*:/m.test(t.slice(0, 2000))) return 'openapi';
-  // OpenAPI is the only YAML we import. Compose files, k8s manifests and CI
+  if (isCompose(n, t)) return 'compose';
+  // OpenAPI and Compose are the only YAML we import. K8s manifests and CI
   // workflows have ":" on every line and "--" in their commands, so the sniffs
   // below would take them for D2; leave them to the agent instead.
   if (ext === '.yml' || ext === '.yaml') return null;
@@ -160,6 +162,7 @@ function parseUnit(u) {
       case 'prisma': model = parsePrisma(u.source); break;
       case 'dbml': model = parseDbml(u.source); break;
       case 'openapi': model = parseOpenApi(u.source); break;
+      case 'compose': model = parseCompose(u.source); break;
       default: return { error: `no importer for ${u.format}` };
     }
   } catch (e) {
@@ -168,6 +171,8 @@ function parseUnit(u) {
   if (!model || model.error) return { error: model?.error || 'nothing parsed', fix: model?.fix || 'read the file yourself and write a spec by hand' };
   const notes = [];
   if (model.note) notes.push(model.note);
+  // a sequence's notes are part of the drawing, not messages about the import
+  if (model.notes && model.kind !== 'sequence') notes.push(...model.notes);
   if (model.dropped) notes.push(`${model.dropped} column(s) beyond 12 per table were dropped`);
   if (model.ops) notes.push(`${model.ops} operations grouped by tag`);
   const spec = toSpec(model);

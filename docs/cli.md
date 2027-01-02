@@ -30,7 +30,7 @@ request ─▶ where will it live? ─▶ pick a type ─▶ JSON spec ─▶ re
 | `types` | List diagram types and variants |
 | `export <x.html> --for <destination>` | Export for a destination: `pdf`, `print`, `docs`, `word`, `gdocs`, `notion`, `confluence`, `readme`, `slides`, `gslides`, `figma`, `social`, `video`, `animated` |
 | `export <x.html> --formats svg,png,gif,mp4` | Export specific formats (also `jpeg`, `webp`, `webm`); see [export.md](../skills/seecode/references/export.md) for every flag |
-| `import <file>` | Turn Mermaid, Graphviz, PlantUML, D2, draw.io, Excalidraw, Structurizr, BPMN, SQL, Prisma, DBML, OpenAPI or CSV/JSON into a draft spec |
+| `import <file>` | Turn Mermaid, Graphviz, PlantUML, D2, draw.io, Excalidraw, Structurizr, BPMN, SQL, Prisma, DBML, OpenAPI, Docker Compose or CSV/JSON into a draft spec |
 | `scan [dir] [--depth 2]` | Compact repository summary (modules, imports, tech, infra, with `file:line`) for diagrams of real code |
 | `config status` | Effective settings, and whether this is the project's first run |
 | `config init --use global\|project` | Answer the first-run question |
